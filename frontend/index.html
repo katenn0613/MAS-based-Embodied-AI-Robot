@@ -64,7 +64,21 @@
           </div>
         </section>
         <section id="console">
-          <div id="shortcuts"><span data-t="quick"></span></div>
+          <div id="shortcuts">
+            <span data-t="quick"></span>
+            <div class="voice-controls">
+              <button type="button" id="liveVoice" aria-pressed="false">
+                <i data-icon="radio"></i><span data-t="liveVoice"></span>
+              </button>
+              <label class="chip" id="wakeLabel"
+                ><input id="wakeWord" type="checkbox" checked /><span data-t="wakeWord"></span
+              ></label>
+              <label class="chip" id="bargeLabel"
+                ><input id="bargeIn" type="checkbox" /><span data-t="bargeIn"></span
+              ></label>
+              <span id="voiceBadge" class="badge-pill" hidden></span>
+            </div>
+          </div>
           <form id="command">
             <div class="entry">
               <input id="text" maxlength="600" autocomplete="off" required /><button
@@ -85,10 +99,16 @@
         <section id="camera">
           <div class="row">
             <h2><i data-icon="camera"></i><span data-t="camera"></span></h2>
-            <button id="observe" disabled><i data-icon="scan"></i><span data-t="observe"></span></button>
+            <div class="cam-actions">
+              <button id="liveVision" disabled aria-pressed="false">
+                <i data-icon="eye"></i><span data-t="liveVision"></span>
+              </button>
+              <button id="observe" disabled><i data-icon="scan"></i><span data-t="observe"></span></button>
+            </div>
           </div>
           <div id="preview">
             <video muted autoplay playsinline hidden></video>
+            <div id="visionStatus" hidden></div>
             <button id="camToggle"><i data-icon="video"></i><span data-t="enable"></span></button>
             <div id="objects" hidden></div>
           </div>

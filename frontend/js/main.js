@@ -4,7 +4,20 @@ import { Motion } from './motion.js'
 import { connect } from './websocket.js'
 import { camera } from './camera.js'
 import { speech } from './speech.js'
-import { $, tr, language, translate, notice, connection, init, ready, pose, update } from './dashboard.js'
+import {
+  $,
+  tr,
+  language,
+  translate,
+  notice,
+  connection,
+  init,
+  ready,
+  pose,
+  update,
+  visionBadge,
+  voiceBadge,
+} from './dashboard.js'
 
 let motion,
   cap,
@@ -16,15 +29,16 @@ const active = new Map(),
   seen = new Set()
 const robot = createScene($('view'))
 const send = connect(receive, connected, tr)
-const cam = camera(send, notice, tr)
-const voice = speech(send, notice, tr, language)
+const cam = camera(send, notice, tr, visionBadge)
+const voice = speech(send, notice, tr, language, voiceBadge)
 init(sendText)
 
 function connected(status) {
   connection(status)
   if (status !== 'online') {
     cancel([])
-    cam.configure(false)
+    cam.disconnect()
+    voice.disconnect()
     motion = null
   }
 }
@@ -44,10 +58,16 @@ function receive(type, p) {
       break
     case 'dashboard.update':
       update(p)
-      cam.configure(!p.config.offline_mode)
+      cam.configure(!p.config.offline_mode, {
+        used: p.world_state.vision_budget_used,
+        limit: p.world_state.vision_budget_limit,
+      })
       break
     case 'camera.capture':
-      cam.capture(p.request_id)
+      cam.capture(p.request_id, p.reason === 'cue' ? 'cue' : 'auto')
+      break
+    case 'vision.ack':
+      cam.onAck(p)
       break
     case 'robot.stop':
       cancel(p.resources)
@@ -116,7 +136,7 @@ function execute({ action_id, task_id, action: a, expires_at_ms }) {
 }
 function render(t) {
   for (const item of active.values()) item.tick?.(t)
-  animate(robot, t, gesture, expression || gesture?.emotion || 'neutral', voice.speaking)
+  animate(robot, t, gesture, expression || gesture?.emotion || 'neutral', voice.speaking, cam.lookTarget)
   const p = motion?.pose || { x_m: 0, y_m: 0, heading_deg: 0 }
   pose(p)
   robot.render(p)
@@ -158,6 +178,7 @@ document.querySelectorAll('[data-lang]').forEach(
   (b) =>
     (b.onclick = () => {
       translate(b.dataset.lang)
+      voice.onLanguageChange()
       send('config.update', { language: language() })
     }),
 )

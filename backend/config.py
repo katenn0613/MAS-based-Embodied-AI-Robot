@@ -25,4 +25,8 @@ class Settings(BaseSettings):
     access_passphrase: SecretStr = SecretStr("")
     max_sessions: int = Field(10, ge=0)
     rate_limit_per_min: int = Field(0, ge=0)
+    vision_live_min_interval_sec: float = Field(8.0, ge=0.1, le=300)
+    vision_live_max_per_min: int = Field(6, ge=0, le=120)
+    vision_live_max_per_session: int = Field(60, ge=0, le=10000)
+    vision_fresh_cache_ms: int = Field(2500, ge=0, le=30000)
     log_dir: Path = ROOT / "logs"

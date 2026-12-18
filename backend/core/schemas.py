@@ -98,6 +98,28 @@ class ActionPlan(Strict):
     actions: list[AtomicAction | Parallel] = Field(min_length=1, max_length=12)
 
 
+class ProactiveObservation(Strict):
+    should_react: bool = False
+    intent: str = Field("observe", min_length=1, max_length=80)
+    emotion: Emotion = "neutral"
+    detected_objects: list[Annotated[str, Field(max_length=80)]] = Field(
+        default_factory=list, max_length=32
+    )
+    scene_summary: str = Field("", max_length=500)
+    actions: list[AtomicAction | Parallel] = Field(default_factory=list, max_length=6)
+
+    def to_action_plan(self) -> ActionPlan | None:
+        if not self.should_react or not self.actions:
+            return None
+        return ActionPlan(
+            intent=self.intent,
+            emotion=self.emotion,
+            detected_objects=self.detected_objects,
+            scene_summary=self.scene_summary,
+            actions=self.actions,
+        )
+
+
 class Pose(Strict):
     x_m: float = 0
     y_m: float = 0
@@ -116,6 +138,12 @@ class WorldState(Sensor):
     observed_at_ms: int | None = None
     detected_objects: list[str] = Field(default_factory=list)
     scene_summary: str = ""
+    recent_scenes: list[str] = Field(default_factory=list)
+    camera_active: bool = False
+    person_present: bool = False
+    last_gesture: str = "none"
+    vision_budget_used: int = 0
+    vision_budget_limit: int = 60
     locks: dict[str, str] = Field(default_factory=dict)
     route: str = "idle"
 
@@ -126,8 +154,29 @@ class UserInput(Strict):
     asr_latency_ms: int | None = Field(None, ge=0, le=600000)
 
 
+class AudioInterim(Strict):
+    text: str = Field(min_length=1, max_length=600)
+    language: Language | None = None
+
+
+class BargeIn(Strict):
+    text: str = Field("", max_length=200)
+    reason: str = Field("barge_in", max_length=80)
+
+
 class Stop(Strict):
     reason: str = Field("user", max_length=80)
+
+
+class LocalVision(Strict):
+    person_present: bool = False
+    motion_score: float = Field(0.0, ge=0, le=1)
+    focus_x: float = Field(0.0, ge=-1, le=1)
+    focus_y: float = Field(0.0, ge=-1, le=1)
+    gesture: Literal["none", "Open_Palm", "Thumb_Up", "Victory", "Pointing_Up", "Closed_Fist"] = (
+        "none"
+    )
+    detector: Literal["mediapipe", "canvas"] = "canvas"
 
 
 class Frame(Strict):
@@ -135,7 +184,7 @@ class Frame(Strict):
     image_b64: str = Field(max_length=500000)
     width: int = Field(ge=1, le=512)
     height: int = Field(ge=1, le=512)
-    trigger: Literal["manual", "auto"]
+    trigger: Literal["manual", "auto", "cue", "proactive"]
 
     @model_validator(mode="after")
     def jpeg(self):
@@ -157,6 +206,11 @@ class ConfigUpdate(Strict):
     language: Language | None = None
     offline_mode: bool | None = None
     virtual_obstacle_enabled: bool | None = None
+    live_voice_enabled: bool | None = None
+    wake_word_enabled: bool | None = None
+    barge_in_enabled: bool | None = None
+    live_vision_enabled: bool | None = None
+    camera_active: bool | None = None
 
 
 class Message(Strict):
@@ -167,7 +221,10 @@ class Message(Strict):
 INPUTS = {
     "user.text": UserInput,
     "user.speech": UserInput,
+    "audio.interim": AudioInterim,
+    "audio.barge_in": BargeIn,
     "user.stop": Stop,
+    "vision.local": LocalVision,
     "vision.frame": Frame,
     "vision.error": Stop,
     "sensor.update": Sensor,

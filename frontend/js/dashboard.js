@@ -18,6 +18,8 @@ const icons = {
   forward: 'M12 21V3m-7 7 7-7 7 7',
   turn: 'M4 8h9a7 7 0 0 1 7 7v5M10 2 4 8l6 6',
   cheer: 'm12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  radio: 'M4.9 19.1a10 10 0 0 1 0-14.2m14.2 0a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4m8.4 0a6 6 0 0 1 0 8.4M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z',
 }
 const words = {
   active: ['运行', '実行', 'Active'],
@@ -42,6 +44,59 @@ const words = {
   'planning.failed': ['规划失败', '計画失敗', 'Planning failed'],
   'vision.requested': ['请求画面', '撮影要求', 'Frame requested'],
   'vision.updated': ['视觉更新', '視覚更新', 'Vision updated'],
+  'vision.ready': ['预取画面就绪', '先読み画像準備完了', 'Prefetch ready'],
+  'vision.cache_hit': ['复用新鲜帧', 'キャッシュ再利用', 'Cache hit'],
+  'vision.gesture': ['本地手势', 'ローカルジェスチャー', 'Local gesture'],
+  'vision.presence': ['人物状态变化', '人物検知変化', 'Presence changed'],
+  'vision.proactive_done': ['主动观察完成', '能動観察完了', 'Proactive vision'],
+  'vision.proactive_skipped': ['省额跳过', '節約スキップ', 'Skipped'],
+  'audio.vision_cue': ['听觉唤醒视觉', '音声→視覚連携', 'Audio→Vision cue'],
+  'audio.barge_in': ['语音打断', '音声割り込み', 'Voice barge-in'],
+  explicit: ['显式视觉指令', '明示視覚指示', 'Explicit cue'],
+  context: ['上下文视觉线索', '文脈視覚手がかり', 'Context cue'],
+  Open_Palm: ['张手/挥手', '手を振る', 'Open palm'],
+  Thumb_Up: ['点赞', 'いいね', 'Thumbs up'],
+  Victory: ['比耶', 'ピース', 'Victory'],
+  cooldown: ['冷却中', 'クールダウン', 'Cooldown'],
+  session_limit: ['已达额度上限', '上限到達', 'Budget cap'],
+  wake: ['唤醒应答', 'ウェイク応答', 'Wake reply'],
+  seen_wave: ['挥手回应', '手振り応答', 'Wave reply'],
+  seen_thumb: ['点赞回应', 'いいね応答', 'Thumbs-up reply'],
+  seen_victory: ['比耶回应', 'ピース応答', 'Victory reply'],
+  liveVoice: ['实时语音', '常時音声', 'Live Voice'],
+  wakeWord: ['唤醒「嘿，机器人」', '起動語', 'Wake word'],
+  bargeIn: ['允许打断', '割り込み可', 'Barge-in'],
+  liveVision: ['实时互动', 'ライブ視覚', 'Live'],
+  liveVisionTip: [
+    '开启实时视觉互动（本地人脸/手势 + 变化触发省额理解）',
+    'リアルタイム視覚インタラクションを切り替え',
+    'Toggle live vision (local tracking + change-gated VLM)',
+  ],
+  visionBudgetReached: [
+    '本会话主动视觉额度已达上限，已保留本地头部跟随',
+    'セッションの能動視覚上限に達しました（ローカル追跡は継続）',
+    'Proactive vision session cap reached (local tracking stays active)',
+  ],
+  voiceWakeStandby: ['待唤醒「嘿，机器人」', '待機「ねえロボット」', 'Say "Hey Robot"'],
+  voiceActiveWindow: ['连续对话', '連続会話', 'Active'],
+  voiceFreeListen: ['自由聆听中', '常時リスニング', 'Listening'],
+  voiceSpeakingGuard: ['防回声保护', 'エコー防止', 'Echo guard'],
+  voiceBargeGuard: ['可语音打断', '割り込み待機', 'Barge-in ready'],
+  micDenied: [
+    '麦克风权限被拒绝，请在浏览器地址栏允许麦克风',
+    'マイク権限が拒否されました',
+    'Microphone permission denied',
+  ],
+  micNetwork: [
+    '浏览器语音服务网络不可达（Chrome 需访问语音识别服务）',
+    '音声認識ネットワークに接続できません',
+    'Browser speech service unreachable',
+  ],
+  micMissing: [
+    '未检测到可用麦克风设备',
+    'マイクが見つかりません',
+    'No microphone detected',
+  ],
   rotate: ['转向', '回転', 'Rotate'],
   move: ['移动', '移動', 'Move'],
   speech: ['语音', '発話', 'Speech'],
@@ -145,11 +200,13 @@ export function translate(value) {
   if (last) update(last, false)
 }
 export function init(sendText) {
+  const controls = $('shortcuts').querySelector('.voice-controls')
   for (const key of ['wave', 'forward', 'turn', 'cheer']) {
     const b = document.createElement('button')
     b.innerHTML = '<i data-icon="' + key + '"></i><span data-t="' + key + '"></span>'
     b.onclick = () => sendText(tr(key))
-    $('shortcuts').append(b)
+    if (controls) $('shortcuts').insertBefore(b, controls)
+    else $('shortcuts').append(b)
   }
   for (const key of [
     'audio',
@@ -202,6 +259,33 @@ export function ready(data) {
   $('feed').replaceChildren()
   translate(data.config.language)
 }
+export function visionBadge(state) {
+  const el = $('visionStatus')
+  if (!el) return
+  if (!state.active || !state.live) {
+    el.hidden = true
+    return
+  }
+  el.hidden = false
+  const engine = state.detector === 'mediapipe' ? 'MP' : state.detector === 'loading' ? 'MP…' : 'CV'
+  const cap = state.budgetLimit ? `${state.budgetUsed}/${state.budgetLimit}` : `${state.budgetUsed}`
+  el.textContent = `${engine} · ${state.gate} · ${cap}`
+}
+export function voiceBadge(state) {
+  const el = $('voiceBadge')
+  if (!el) return
+  if (!state.live) {
+    el.hidden = true
+    return
+  }
+  el.hidden = false
+  el.classList.toggle('hot', state.mode === 'active_window' || state.mode === 'free_listen')
+  if (state.mode === 'wake_standby') el.textContent = tr('voiceWakeStandby')
+  else if (state.mode === 'active_window') el.textContent = `${tr('voiceActiveWindow')} ${state.remSec}s`
+  else if (state.mode === 'free_listen') el.textContent = tr('voiceFreeListen')
+  else if (state.mode === 'barge_guard') el.textContent = tr('voiceBargeGuard')
+  else el.textContent = tr('voiceSpeakingGuard')
+}
 let displayedPose
 export function pose(p) {
   if (displayedPose === p) return
@@ -219,7 +303,7 @@ function log(event) {
     label = document.createElement('span')
   time.textContent = new Date(timestamp_ms).toTimeString().slice(0, 8)
   who.textContent = tr(source)
-  const detail = payload.action?.type || payload.type || payload.intent || payload.reason
+  const detail = payload.action?.type || payload.type || payload.intent || payload.gesture || payload.reason
   label.textContent =
     type === 'session.started'
       ? tr('ready')

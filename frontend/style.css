@@ -373,6 +373,62 @@ section {
   background: #edece7;
   border-color: #b9b9b3;
 }
+.voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+#liveVoice.active,
+#liveVision.active {
+  color: #b93d0f;
+  background: #fff1e9;
+  border-color: #ef8a58;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #4c4e47;
+  cursor: pointer;
+  user-select: none;
+}
+.chip input {
+  accent-color: var(--orange);
+  margin: 0;
+}
+.badge-pill {
+  font: 12px var(--mono);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f2f2ee;
+  color: #464842;
+  border: 1px solid #d7d8d2;
+}
+.badge-pill.hot {
+  color: #b93d0f;
+  background: #fff1e9;
+  border-color: #f09c72;
+}
+.cam-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#visionStatus {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  z-index: 1;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #171815cc;
+  color: #f4f4f0;
+  font: 11px var(--mono);
+  pointer-events: none;
+}
 #shortcuts i {
   color: #555650;
 }

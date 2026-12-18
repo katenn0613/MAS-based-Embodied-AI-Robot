@@ -1,4 +1,5 @@
 import re
+from time import monotonic
 
 from backend.core.agent import BaseAgent
 from backend.core.schemas import ActionPlan
@@ -53,6 +54,39 @@ RESPONSES = {
         "カメラをオンにしてください。",
         "Please enable the camera first.",
     ),
+    "wake": (
+        "curious",
+        "wave",
+        "我在，请说。",
+        "はい、なんでしょう？",
+        "I'm here, go ahead.",
+    ),
+    "seen_wave": (
+        "happy",
+        "wave",
+        "嗨！看到你在向我挥手啦！",
+        "手を振ってくれてありがとう！",
+        "Hi! I saw you waving!",
+    ),
+    "seen_thumb": (
+        "happy",
+        "cheer",
+        "收到你的点赞，太开心啦！",
+        "いいねをありがとう！",
+        "Thanks for the thumbs up!",
+    ),
+    "seen_victory": (
+        "happy",
+        "cheer",
+        "耶！看起来今天状态不错呢！",
+        "イェーイ！調子よさそうですね！",
+        "Yay! Looking great today!",
+    ),
+}
+LOCAL_GESTURE_MAP = {
+    "Open_Palm": "seen_wave",
+    "Thumb_Up": "seen_thumb",
+    "Victory": "seen_victory",
 }
 SOCIAL = {
     "bye": r"再见|さようなら|\bbye\b",
@@ -83,6 +117,10 @@ def number(token, default):
 class System1Agent(BaseAgent):
     name = "system1"
 
+    def __init__(self, bus):
+        super().__init__(bus)
+        self._gesture_cooldowns: dict[str, float] = {}
+
     def social(self, intent, lang):
         emotion, gesture, *texts = RESPONSES[intent]
         return ActionPlan(
@@ -99,6 +137,16 @@ class System1Agent(BaseAgent):
                 )
             ],
         )
+
+    def react_local_gesture(self, gesture, lang="zh-CN", cooldown_sec=12.0):
+        intent = LOCAL_GESTURE_MAP.get(gesture)
+        if not intent:
+            return None
+        now = monotonic()
+        if now - self._gesture_cooldowns.get(gesture, 0.0) < cooldown_sec:
+            return None
+        self._gesture_cooldowns[gesture] = now
+        return self.social(intent, lang)
 
     def match(self, text, lang="zh-CN"):
         if (

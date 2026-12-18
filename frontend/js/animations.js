@@ -108,14 +108,18 @@ function drawFace({ ctx: c, map }, emotion, t, speaking) {
   map.needsUpdate = true
 }
 
-export function animate(robot, t, gesture, emotion, speaking) {
+export function animate(robot, t, gesture, emotion, speaking, look = null) {
   const idle = interpolate('idle', (t % 2000) / 2000)
   const pose = gesture
     ? interpolate(gesture.id, Math.max(0, Math.min(1, (t - gesture.start) / gesture.duration)))
     : idle
   robot.torso.position.y = 0.445 + 0.008 * sin(t * 0.00314)
-  robot.head.rotation.x = pose[4]
-  robot.head.position.y = 0.717 + Math.abs(pose[4]) * 0.052
+  const targetYaw = look?.active ? Math.max(-0.45, Math.min(0.45, look.x * 0.42)) : 0
+  const targetPitch = look?.active ? Math.max(-0.18, Math.min(0.18, look.y * 0.16)) : 0
+  robot.head.rotation.y += (targetYaw - robot.head.rotation.y) * 0.14
+  const desiredX = pose[4] + targetPitch
+  robot.head.rotation.x += (desiredX - robot.head.rotation.x) * 0.25
+  robot.head.position.y = 0.717 + Math.abs(robot.head.rotation.x) * 0.052
   const curiosity = emotion === 'curious' ? Math.min(1, pose[1]) : 0
   robot.head.rotation.z = 0.1 * curiosity + sin(t * 0.0017) * 0.016
   for (const { s, shoulder, elbow, palm, fingers, thumb } of robot.arms) {

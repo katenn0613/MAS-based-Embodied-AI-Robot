@@ -27,16 +27,20 @@ class SessionRuntime:
         self.id = uid("sess")
         self.token = secrets.token_urlsafe(32)
         self.bus = EventBus(self.id, settings.log_dir)
-        self.board = StateBoard()
+        self.board = StateBoard(budget_limit=settings.vision_live_max_per_session)
         self.world = self.board.state
         self.language = settings.default_language
         if not provider and settings.deepseek_api_key.get_secret_value():
             provider = DeepSeekProvider(settings)
         self.offline = provider is None
         self.virtual_obstacle = False
+        self.live_voice = False
+        self.wake_word = True
+        self.barge_in = False
+        self.live_vision = False
         self.body = VirtualBodyAdapter(send)
         self.audio = AudioAgent(self.bus)
-        self.vision = VisionAgent(self.bus, send, self.board)
+        self.vision = VisionAgent(self.bus, send, self.board, settings)
         self.memory = MemoryAgent(self.bus)
         self.s1 = System1Agent(self.bus)
         self.s2 = System2Agent(self.bus, provider, self.memory, self.board)
@@ -55,6 +59,8 @@ class SessionRuntime:
         self.expiry = None
         self.requests = deque()
         self.planning = None
+        self.ambient_task = None
+        self.proactive_suppressed = 0
         self.bus.on("*", self.dashboard)
         self.bus.on("safety.stop", self.on_stop)
 
@@ -64,6 +70,11 @@ class SessionRuntime:
             offline_mode=self.offline,
             cloud_available=self.s2.provider is not None,
             virtual_obstacle_enabled=self.virtual_obstacle,
+            live_voice_enabled=self.live_voice,
+            wake_word_enabled=self.wake_word,
+            barge_in_enabled=self.barge_in,
+            live_vision_enabled=self.live_vision,
+            camera_active=self.world.camera_active,
         )
 
     def ready(self):
@@ -94,7 +105,13 @@ class SessionRuntime:
             ),
         )
 
+    def cancel_ambient(self):
+        if self.ambient_task and not self.ambient_task.done():
+            self.ambient_task.cancel()
+        self.ambient_task = None
+
     def cancel_planning(self):
+        self.cancel_ambient()
         if self.planning and not self.planning.done():
             self.planning.cancel()
         self.planning = None
@@ -123,6 +140,13 @@ class SessionRuntime:
         if not before and self.world.obstacle_ahead:
             self.bus.emit("session", "sensor.obstacle", priority=90)
 
+    def schedule_expiry(self):
+        if self.expiry:
+            self.expiry.cancel()
+        self.expiry = asyncio.get_running_loop().call_later(
+            self.board.ttl_ms / 1000 + 0.01, self.vision.expire
+        )
+
     def receive(self, raw):
         try:
             msg = Message.model_validate_json(raw)
@@ -133,6 +157,15 @@ class SessionRuntime:
         kind = msg.type
         if kind == "user.stop":
             self.coordinator.safety.emergency(data.reason)
+        elif kind == "audio.barge_in":
+            self.handle_barge_in(data)
+        elif kind == "audio.interim":
+            if (
+                not self.offline
+                and self.world.camera_active
+                and "speaker" not in self.world.locks
+            ):
+                self.audio.emit_vision_cue(data.text, camera_active=True, is_interim=True)
         elif kind == "action.feedback":
             self.coordinator.feedback(data)
         elif kind == "sensor.update":
@@ -154,19 +187,169 @@ class SessionRuntime:
                 before = self.world.obstacle_ahead
                 self.virtual_obstacle = self.world.obstacle_ahead = data.virtual_obstacle_enabled
                 self.obstacle(before)
+            if data.live_voice_enabled is not None:
+                self.live_voice = data.live_voice_enabled
+            if data.wake_word_enabled is not None:
+                self.wake_word = data.wake_word_enabled
+            if data.barge_in_enabled is not None:
+                self.barge_in = data.barge_in_enabled
+            if data.live_vision_enabled is not None:
+                self.live_vision = data.live_vision_enabled
+                self.board.ttl_ms = 30000 if self.live_vision else 15000
+                if not self.live_vision:
+                    self.cancel_ambient()
+            if data.camera_active is not None:
+                self.board.set_camera_active(data.camera_active)
+                if not data.camera_active:
+                    self.vision.clear_cache()
+                    self.cancel_ambient()
             self.bus.emit("session", "config.updated", self.config())
+        elif kind == "vision.local":
+            self.handle_local_vision(data)
         elif kind == "vision.error":
             self.vision.receive(None)
         elif kind == "vision.frame":
             if data.trigger == "manual":
                 text = {"zh-CN": "看看面前有什么", "ja-JP": "見てください", "en-US": "What do you see?"}
                 self.input(text[self.language], image=data.image_b64)
+            elif data.trigger == "proactive":
+                self.handle_proactive_frame(data)
             else:
                 self.vision.receive(data)
         else:
             if data.language:
                 self.language = data.language
             self.input(data.text, kind == "user.speech", data.asr_latency_ms)
+
+    def handle_barge_in(self, data):
+        if data.text and STOP.search(data.text):
+            self.coordinator.safety.emergency("voice")
+            return
+        self.cancel_planning()
+        self.bus.emit("audio", "audio.barge_in", {"text": data.text, "reason": data.reason}, priority=80)
+        for resource in ("speaker", "face", "left_arm", "right_arm"):
+            aid = self.world.locks.get(resource)
+            if aid and aid in self.coordinator.running:
+                if self.coordinator.running[aid].task.priority <= 80:
+                    self.coordinator.cancel(aid, "barge_in")
+
+    def handle_local_vision(self, local):
+        self.vision.handle_local(local)
+        if not self.live_vision or local.gesture == "none":
+            return
+        if (self.planning and not self.planning.done()) or self.world.locks:
+            return
+        plan = self.s1.react_local_gesture(local.gesture, self.language)
+        if not plan:
+            return
+        turn = self.last_turn = uid("turn")
+        self.world.route = "system1"
+        self.bus.emit(
+            "system1",
+            "intent.detected",
+            {"intent": plan.intent, "needs_vision": False, "source_gesture": local.gesture},
+            correlation_id=turn,
+            priority=30,
+        )
+        self.submit(f"[gesture:{local.gesture}]", plan, turn, monotonic(), priority=30)
+
+    def handle_proactive_frame(self, frame):
+        def ack(accepted, reacted=False, reason="ok", cooldown_ms=None):
+            self.send(
+                "vision.ack",
+                dict(
+                    request_id=frame.request_id,
+                    accepted=accepted,
+                    reacted=reacted,
+                    reason=reason,
+                    cooldown_ms=cooldown_ms or self.vision.budget.cooldown_ms(),
+                    budget_used=self.vision.budget.used,
+                    budget_limit=self.vision.budget.max_per_session,
+                ),
+            )
+
+        if self.offline or not self.live_vision or not self.s2.provider:
+            self.proactive_suppressed += 1
+            return ack(False, reason="disabled")
+        if (
+            (self.planning and not self.planning.done())
+            or (self.ambient_task and not self.ambient_task.done())
+            or self.world.locks
+        ):
+            self.proactive_suppressed += 1
+            self.bus.emit(
+                "vision",
+                "vision.proactive_skipped",
+                {"reason": "busy", "suppressed": self.proactive_suppressed},
+            )
+            return ack(False, reason="busy", cooldown_ms=3000)
+        allowed, reason, cooldown_ms = self.vision.budget.can_proactive()
+        if not allowed:
+            self.proactive_suppressed += 1
+            self.bus.emit(
+                "vision",
+                "vision.proactive_skipped",
+                {"reason": reason, "suppressed": self.proactive_suppressed},
+            )
+            return ack(False, reason=reason, cooldown_ms=cooldown_ms)
+        self.ambient_task = asyncio.create_task(self.proactive_cloud(frame, self.language))
+
+    async def proactive_cloud(self, frame, lang):
+        started = monotonic()
+        turn = uid("ambient")
+        reacted = False
+        reason = "ok"
+        cooldown_ms = self.vision.budget.cooldown_ms()
+        try:
+            async with asyncio.timeout(self.settings.deepseek_timeout_sec):
+                obs = await self.s2.observe_proactive(lang, frame.image_b64)
+            if (
+                asyncio.current_task() is not self.ambient_task
+                or self.offline
+                or not self.live_vision
+            ):
+                return
+            plan = obs.to_action_plan()
+            reacted = bool(plan)
+            cooldown_ms = self.vision.budget.record(reacted=reacted)
+            self.board.set_budget(self.vision.budget.used, self.vision.budget.max_per_session)
+            self.vision.observe(obs, turn)
+            self.schedule_expiry()
+            self.bus.emit(
+                "system2",
+                "vision.proactive_done",
+                {
+                    "reacted": reacted,
+                    "llm_ms": round((monotonic() - started) * 1000, 2),
+                    "budget_used": self.vision.budget.used,
+                    "budget_limit": self.vision.budget.max_per_session,
+                },
+                correlation_id=turn,
+                priority=30,
+            )
+            if plan and not self.world.locks and not (self.planning and not self.planning.done()):
+                self.world.route = "system2"
+                self.submit("[proactive]", plan, turn, started, priority=30)
+        except (OpenAIError, TimeoutError, ValueError, OSError, IndexError, TypeError) as exc:
+            if asyncio.current_task() is not self.ambient_task:
+                return
+            reason = type(exc).__name__
+            self.bus.emit("system2", "planning.failed", {"reason": reason}, correlation_id=turn)
+        finally:
+            if asyncio.current_task() is self.ambient_task:
+                self.ambient_task = None
+            self.send(
+                "vision.ack",
+                dict(
+                    request_id=frame.request_id,
+                    accepted=reason == "ok",
+                    reacted=reacted,
+                    reason=reason,
+                    cooldown_ms=cooldown_ms,
+                    budget_used=self.vision.budget.used,
+                    budget_limit=self.vision.budget.max_per_session,
+                ),
+            )
 
     def input(self, text, speech=False, asr=None, image=None):
         started = monotonic()
@@ -177,6 +360,7 @@ class SessionRuntime:
         if not text or self.limited():
             return
         self.cancel_planning()
+        self.vision.budget.reset_backoff()
         turn = self.last_turn = uid("turn")
         self.metrics = {"asr_ms": asr} if asr is not None else {}
         self.bus.emit(
@@ -185,8 +369,30 @@ class SessionRuntime:
             {"text": text, "language": self.language, **self.metrics},
             correlation_id=turn,
         )
+        matched_wake, remainder = self.audio.strip_wake_word(text)
+        if matched_wake and not remainder:
+            plan = self.s1.social("wake", self.language)
+            self.world.route = "system1"
+            self.bus.emit(
+                "system1",
+                "intent.detected",
+                {"intent": "wake", "needs_vision": False},
+                correlation_id=turn,
+                priority=70,
+            )
+            self.submit(text, plan, turn, started, 70)
+            return
+        if matched_wake and remainder:
+            text = remainder
         self.s1.status("running")
-        vision = bool(image or VISION.search(text))
+        cue = (
+            None
+            if image
+            else self.audio.emit_vision_cue(
+                text, self.world.camera_active, turn=turn, is_interim=False
+            )
+        )
+        vision = bool(image or cue or VISION.search(text))
         try:
             plan = None if vision else self.s1.match(text, self.language)
             self.world.route = "system1" if plan else "offline" if self.offline else "system2"
@@ -237,11 +443,7 @@ class SessionRuntime:
             self.bus.emit("system2", "planning.completed", self.metrics.copy(), correlation_id=turn)
             if image:
                 self.vision.observe(plan, turn)
-                if self.expiry:
-                    self.expiry.cancel()
-                self.expiry = asyncio.get_running_loop().call_later(
-                    self.board.ttl_ms / 1000 + 0.01, self.vision.expire
-                )
+                self.schedule_expiry()
         except (OpenAIError, TimeoutError, ValueError, OSError, IndexError, TypeError) as exc:
             if asyncio.current_task() is not self.planning:
                 return
@@ -260,10 +462,10 @@ class SessionRuntime:
     async def close(self):
         if self.expiry:
             self.expiry.cancel()
-        pending = self.planning
+        pending = [t for t in (self.planning, self.ambient_task) if t]
         self.coordinator.safety.emergency("disconnect")
         if pending:
-            await asyncio.gather(pending, return_exceptions=True)
+            await asyncio.gather(*pending, return_exceptions=True)
         if self.s2.provider:
             await self.s2.provider.close()
         await self.bus.drain()
