@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>R–01 | 具身智能工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="data:," />
+    <script type="importmap">
+      { "imports": { "three": "/vendor/three.module.min.js" } }
+    </script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 40 36" fill="none" aria-hidden="true">
+          <path d="M2 32 13 4h8L10 32zm12 0L25 4h8L22 32z" fill="currentColor" />
+          <path d="m26 32 5-13 7 13z" fill="#eb581a" />
+        </svg>
+        <h1 data-t="title"></h1>
+        <small>v0.1</small>
+      </div>
+      <nav>
+        <span class="connection"><b class="dot"></b><span id="connection"></span></span>
+        <label class="switch" id="cloudLabel"
+          ><i data-icon="cloud"></i><span data-t="cloud"></span><input id="cloud" type="checkbox"
+        /></label>
+        <div class="languages">
+          <button data-lang="zh-CN">中文</button><button data-lang="ja-JP">日本語</button
+          ><button data-lang="en-US">EN</button>
+        </div>
+      </nav>
+    </header>
+    <main>
+      <div class="workspace">
+        <section id="stage">
+          <div id="view"></div>
+          <div class="hud top">
+            <div class="model">
+              <div><strong>R–01</strong><span id="state"></span></div>
+              <span data-t="scene"></span> <span class="mono"> / 8 × 8 m</span>
+            </div>
+            <div class="tools">
+              <button id="reset" data-label="reset"><i data-icon="focus"></i></button>
+              <button id="full" data-label="full"><i data-icon="full"></i></button>
+            </div>
+          </div>
+          <div id="caption" role="status" hidden></div>
+          <div class="hud bottom">
+            <div id="pose">
+              <svg viewBox="0 0 50 44" aria-hidden="true">
+                <g stroke-width="1.6" stroke-linecap="round">
+                  <path d="M19 25V6" stroke="#335fa3" />
+                  <path d="m19 25 21 6" stroke="#44816e" />
+                  <path d="m19 25-12 10" stroke="#db5524" />
+                </g>
+                <circle cx="19" cy="25" r="2.5" fill="#42423d" /></svg
+              ><span>X <b id="x">0.00</b> m</span><span>Y <b id="y">0.00</b> m</span
+              ><span>θ <b id="heading">0</b>°</span>
+            </div>
+            <button id="obstacle" aria-pressed="false">
+              <i data-icon="obstacle"></i><span data-t="place"></span>
+            </button>
+          </div>
+        </section>
+        <section id="console">
+          <div id="shortcuts"><span data-t="quick"></span></div>
+          <form id="command">
+            <div class="entry">
+              <input id="text" maxlength="600" autocomplete="off" required /><button
+                id="send"
+                data-label="send"
+              >
+                <i data-icon="send"></i>
+              </button>
+            </div>
+            <button type="button" id="talk"><i data-icon="mic"></i><span data-t="talk"></span></button>
+            <button type="button" id="stop">
+              <i data-icon="stop"></i><span data-t="stop"></span><kbd>Esc</kbd>
+            </button>
+          </form>
+        </section>
+      </div>
+      <aside>
+        <section id="camera">
+          <div class="row">
+            <h2><i data-icon="camera"></i><span data-t="camera"></span></h2>
+            <button id="observe" disabled><i data-icon="scan"></i><span data-t="observe"></span></button>
+          </div>
+          <div id="preview">
+            <video muted autoplay playsinline hidden></video>
+            <button id="camToggle"><i data-icon="video"></i><span data-t="enable"></span></button>
+            <div id="objects" hidden></div>
+          </div>
+        </section>
+        <section>
+          <div class="row">
+            <h2><i data-icon="network"></i><span data-t="agents"></span></h2>
+            <span id="count"></span>
+          </div>
+          <div id="agents"></div>
+        </section>
+        <section>
+          <div class="row">
+            <h2><i data-icon="pulse"></i><span data-t="latency"></span></h2>
+            <span class="badge" id="route"></span>
+          </div>
+          <div id="metrics"></div>
+        </section>
+        <section id="log">
+          <div class="row">
+            <h2><i data-icon="list"></i><span data-t="events"></span></h2>
+            <button id="export"><i data-icon="download"></i><span data-t="export"></span></button>
+          </div>
+          <div id="feed" tabindex="0"></div>
+        </section>
+      </aside>
+    </main>
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>

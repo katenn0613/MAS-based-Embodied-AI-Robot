@@ -1,0 +1,9 @@
+field_size_m: 8
+radius_m: 0.38
+max_distance_m: 2
+min_speed_mps: 0.05
+max_speed_mps: 0.5
+max_rotation_deg: 360
+rotation_dps: 100
+resources: [base, left_arm, right_arm, face, speaker]
+actions: [move, rotate, gesture, expression, speech]

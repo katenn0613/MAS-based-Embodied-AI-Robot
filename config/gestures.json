@@ -1,0 +1,8 @@
+{
+  "idle": {"resources":["left_arm","right_arm"], "duration_ms":2000, "expression":"neutral"},
+  "wave": {"resources":["right_arm"], "duration_ms":1800, "expression":"happy"},
+  "cheer": {"resources":["left_arm","right_arm"], "duration_ms":1600, "expression":"happy"},
+  "shrug": {"resources":["left_arm","right_arm"], "duration_ms":1400, "expression":"curious"},
+  "sad": {"resources":["left_arm","right_arm"], "duration_ms":2000, "expression":"sad"},
+  "comfort": {"resources":["left_arm","right_arm"], "duration_ms":2000, "expression":"concerned"}
+}
