@@ -16,10 +16,6 @@ BARGE_IN = re.compile(
     r"停止|停下|别动|别说了|等一下|打住|先停|急停|^停[!。]?$|\b(?:stop|wait|hold on|quiet)\b|止まって|止めて|ちょっと待って|ストップ",
     re.I,
 )
-WAKE_PREFIX = re.compile(
-    r"^(?:(?:嘿|嗨|黑|喂|hey|hi)[\s,，、!！。.]*(?:机器人|小\s*r|robot)|(?:ねえ|ヘイ)[\s,，、!！。.]*ロボット)[\s,，、!！。.]*",
-    re.I,
-)
 
 
 class AudioAgent(BaseAgent):
@@ -40,14 +36,6 @@ class AudioAgent(BaseAgent):
 
     def is_barge_in(self, text):
         return bool(BARGE_IN.search(text))
-
-    def strip_wake_word(self, text):
-        cleaned = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip()
-        match = WAKE_PREFIX.match(cleaned)
-        if not match:
-            return False, cleaned
-        remainder = cleaned[match.end() :].strip(" ,，。!！?？、")
-        return True, remainder
 
     def detect_vision_cue(self, text, camera_active=False):
         if EXPLICIT_VISION.search(text):

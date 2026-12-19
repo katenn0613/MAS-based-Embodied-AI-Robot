@@ -207,7 +207,6 @@ class ConfigUpdate(Strict):
     offline_mode: bool | None = None
     virtual_obstacle_enabled: bool | None = None
     live_voice_enabled: bool | None = None
-    wake_word_enabled: bool | None = None
     barge_in_enabled: bool | None = None
     live_vision_enabled: bool | None = None
     camera_active: bool | None = None

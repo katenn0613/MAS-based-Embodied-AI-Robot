@@ -54,13 +54,6 @@ RESPONSES = {
         "カメラをオンにしてください。",
         "Please enable the camera first.",
     ),
-    "wake": (
-        "curious",
-        "wave",
-        "我在，请说。",
-        "はい、なんでしょう？",
-        "I'm here, go ahead.",
-    ),
     "seen_wave": (
         "happy",
         "wave",

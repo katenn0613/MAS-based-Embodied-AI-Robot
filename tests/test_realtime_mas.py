@@ -48,16 +48,10 @@ async def rt(tmp_path):
     await session.close()
 
 
-async def test_wake_word_pure_and_combined(rt):
-    rt.input("嘿，机器人", speech=True)
-    assert rt.s2.provider.plan.await_count == 0
-    cmds = [p["action"] for t, p in rt.out if t == "robot.command"]
-    assert any(c["type"] == "speech" and "我在" in c["text"] for c in cmds)
-
-    # Complete previous wake actions before next speech turn (otherwise echo lock suppresses it)
-    rt.coordinator.safety.emergency("user")
-    rt.out.clear()
-    rt.input("嘿，机器人，左转90度", speech=True)
+async def test_direct_live_speech_without_wake_word(rt):
+    rt.receive(json.dumps({"type": "config.update", "payload": {"live_voice_enabled": True}}))
+    assert rt.config()["live_voice_enabled"] is True
+    rt.input("左转90度", speech=True)
     assert rt.s2.provider.plan.await_count == 0
     cmds = [p["action"] for t, p in rt.out if t == "robot.command"]
     assert any(c["type"] == "rotate" and c["angle_deg"] == 90 for c in cmds)

@@ -35,7 +35,6 @@ class SessionRuntime:
         self.offline = provider is None
         self.virtual_obstacle = False
         self.live_voice = False
-        self.wake_word = True
         self.barge_in = False
         self.live_vision = False
         self.body = VirtualBodyAdapter(send)
@@ -71,7 +70,6 @@ class SessionRuntime:
             cloud_available=self.s2.provider is not None,
             virtual_obstacle_enabled=self.virtual_obstacle,
             live_voice_enabled=self.live_voice,
-            wake_word_enabled=self.wake_word,
             barge_in_enabled=self.barge_in,
             live_vision_enabled=self.live_vision,
             camera_active=self.world.camera_active,
@@ -189,8 +187,6 @@ class SessionRuntime:
                 self.obstacle(before)
             if data.live_voice_enabled is not None:
                 self.live_voice = data.live_voice_enabled
-            if data.wake_word_enabled is not None:
-                self.wake_word = data.wake_word_enabled
             if data.barge_in_enabled is not None:
                 self.barge_in = data.barge_in_enabled
             if data.live_vision_enabled is not None:
@@ -369,21 +365,6 @@ class SessionRuntime:
             {"text": text, "language": self.language, **self.metrics},
             correlation_id=turn,
         )
-        matched_wake, remainder = self.audio.strip_wake_word(text)
-        if matched_wake and not remainder:
-            plan = self.s1.social("wake", self.language)
-            self.world.route = "system1"
-            self.bus.emit(
-                "system1",
-                "intent.detected",
-                {"intent": "wake", "needs_vision": False},
-                correlation_id=turn,
-                priority=70,
-            )
-            self.submit(text, plan, turn, started, 70)
-            return
-        if matched_wake and remainder:
-            text = remainder
         self.s1.status("running")
         cue = (
             None

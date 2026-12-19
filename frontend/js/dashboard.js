@@ -59,12 +59,10 @@ const words = {
   Victory: ['比耶', 'ピース', 'Victory'],
   cooldown: ['冷却中', 'クールダウン', 'Cooldown'],
   session_limit: ['已达额度上限', '上限到達', 'Budget cap'],
-  wake: ['唤醒应答', 'ウェイク応答', 'Wake reply'],
   seen_wave: ['挥手回应', '手振り応答', 'Wave reply'],
   seen_thumb: ['点赞回应', 'いいね応答', 'Thumbs-up reply'],
   seen_victory: ['比耶回应', 'ピース応答', 'Victory reply'],
   liveVoice: ['实时语音', '常時音声', 'Live Voice'],
-  wakeWord: ['唤醒「嘿，机器人」', '起動語', 'Wake word'],
   bargeIn: ['允许打断', '割り込み可', 'Barge-in'],
   liveVision: ['实时互动', 'ライブ視覚', 'Live'],
   liveVisionTip: [
@@ -77,11 +75,10 @@ const words = {
     'セッションの能動視覚上限に達しました（ローカル追跡は継続）',
     'Proactive vision session cap reached (local tracking stays active)',
   ],
-  voiceWakeStandby: ['待唤醒「嘿，机器人」', '待機「ねえロボット」', 'Say "Hey Robot"'],
-  voiceActiveWindow: ['连续对话', '連続会話', 'Active'],
-  voiceFreeListen: ['自由聆听中', '常時リスニング', 'Listening'],
+  voiceFreeListen: ['实时聆听中', 'リアルタイム待機中', 'Listening'],
+  voiceHearing: ['正在听你说…', '聞き取り中…', 'Hearing…'],
   voiceSpeakingGuard: ['防回声保护', 'エコー防止', 'Echo guard'],
-  voiceBargeGuard: ['可语音打断', '割り込み待機', 'Barge-in ready'],
+  voiceBargeGuard: ['可随时打断', '割り込み可', 'Barge-in ready'],
   micDenied: [
     '麦克风权限被拒绝，请在浏览器地址栏允许麦克风',
     'マイク権限が拒否されました',
@@ -279,9 +276,8 @@ export function voiceBadge(state) {
     return
   }
   el.hidden = false
-  el.classList.toggle('hot', state.mode === 'active_window' || state.mode === 'free_listen')
-  if (state.mode === 'wake_standby') el.textContent = tr('voiceWakeStandby')
-  else if (state.mode === 'active_window') el.textContent = `${tr('voiceActiveWindow')} ${state.remSec}s`
+  el.classList.toggle('hot', state.mode === 'hearing' || state.mode === 'free_listen')
+  if (state.mode === 'hearing') el.textContent = tr('voiceHearing')
   else if (state.mode === 'free_listen') el.textContent = tr('voiceFreeListen')
   else if (state.mode === 'barge_guard') el.textContent = tr('voiceBargeGuard')
   else el.textContent = tr('voiceSpeakingGuard')

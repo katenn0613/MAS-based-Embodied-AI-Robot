@@ -1,12 +1,12 @@
-const WAKE_RE =
-  /(?:(?:嘿|嗨|黑|喂|hey|hi)[\s,，、!！。.]*(?:机器人|小\s*r|robot)|(?:ねえ|ヘイ)[\s,，、!！。.]*ロボット)/i
 const BARGE_RE =
   /停止|停下|别动|别说了|等一下|打住|先停|急停|^停[!。]?$|\b(?:stop|wait|hold on|quiet)\b|止まって|止めて|ちょっと待って|ストップ/i
+const PURE_STOP_RE =
+  /^(?:停止|停下|别动|别说了|等一下|打住|先停|急停|停|stop|wait|hold on|quiet|止まって|止めて|ちょっと待って|ストップ)[!！。.,，\s]*$/i
+const PREFERRED_VOICE = /natural|neural|online|google|xiaoxiao|yunxi|tingting|nanami|kyoko|samantha|siri/i
 
 export function speech(send, notice, tr, language, onVoiceState = () => {}) {
   const button = document.querySelector('#talk')
   const liveBtn = document.querySelector('#liveVoice')
-  const wakeBox = document.querySelector('#wakeWord')
   const bargeBox = document.querySelector('#bargeIn')
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
   const synth = window.speechSynthesis
@@ -16,48 +16,60 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     released,
     began,
     live = false,
-    wakeEnabled = wakeBox ? wakeBox.checked : true,
+    hearing = false,
     bargeEnabled = bargeBox ? bargeBox.checked : false,
-    activeUntil = 0,
     restartTimer = null,
-    windowTicker = null,
+    endpointTimer = null,
+    pendingInterim = '',
+    flushing = false,
     errorStreak = 0,
-    lastInterimSent = 0
+    lastInterimSent = 0,
+    lastSentText = '',
+    lastSentAt = 0
 
   if (!Recognition) {
     button.title = tr('micError')
     if (liveBtn) liveBtn.title = tr('micError')
   }
 
-  function isActiveWindow(now = performance.now()) {
-    return !wakeEnabled || now < activeUntil
+  function pickVoice(lang) {
+    if (!synth || typeof synth.getVoices !== 'function') return null
+    const voices = synth.getVoices() || []
+    if (!voices.length) return null
+    const prefix = lang.toLowerCase().split('-')[0]
+    const exact = voices.filter((v) => (v.lang || '').toLowerCase() === lang.toLowerCase())
+    const pool = exact.length
+      ? exact
+      : voices.filter((v) => (v.lang || '').toLowerCase().startsWith(prefix))
+    if (!pool.length) return null
+    return (
+      pool.find((v) => PREFERRED_VOICE.test(v.name || '')) ||
+      pool.find((v) => v.localService === false) ||
+      pool[0]
+    )
   }
 
   function emitVoiceState() {
-    const now = performance.now()
-    const remSec = Math.max(0, Math.ceil((activeUntil - now) / 1000))
     let mode = 'idle'
     if (live) {
       if (voice) mode = bargeEnabled ? 'barge_guard' : 'speaking_guard'
-      else if (isActiveWindow(now)) mode = wakeEnabled ? 'active_window' : 'free_listen'
-      else mode = 'wake_standby'
+      else mode = hearing ? 'hearing' : 'free_listen'
     }
-    onVoiceState({ live, mode, remSec, wakeEnabled, bargeEnabled })
+    onVoiceState({ live, mode, hearing, bargeEnabled })
     if (liveBtn) {
       liveBtn.classList.toggle('active', live)
       liveBtn.setAttribute('aria-pressed', String(live))
     }
   }
 
-  function extendWindow(durationMs = 20000) {
-    activeUntil = performance.now() + durationMs
-    emitVoiceState()
-  }
-
-  function clearRestart() {
+  function clearTimers() {
     if (restartTimer) {
       clearTimeout(restartTimer)
       restartTimer = null
+    }
+    if (endpointTimer) {
+      clearTimeout(endpointTimer)
+      endpointTimer = null
     }
   }
 
@@ -69,7 +81,10 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
   }
 
   function stopInput() {
-    clearRestart()
+    clearTimers()
+    pendingInterim = ''
+    flushing = false
+    hearing = false
     if (input) {
       const rec = input
       input = null
@@ -80,16 +95,55 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
       }
       button.classList.remove('listening')
     }
+    emitVoiceState()
   }
 
-  function scheduleLiveRestart(delayMs = 260) {
-    clearRestart()
+  function scheduleLiveRestart(delayMs = 160) {
+    if (restartTimer) clearTimeout(restartTimer)
     if (!live) return
     if (voice && !bargeEnabled) return
     restartTimer = setTimeout(() => {
       restartTimer = null
       if (live && (!voice || bargeEnabled) && !input) startLiveRecognition()
     }, delayMs)
+  }
+
+  function commitSpeech(text, lang) {
+    const cleaned = text.trim()
+    if (!cleaned) return false
+    const now = performance.now()
+    if (cleaned === lastSentText && now - lastSentAt < 1800) return false
+    lastSentText = cleaned
+    lastSentAt = now
+    hearing = false
+    notice(cleaned)
+    send('user.speech', {
+      text: cleaned,
+      language: lang,
+      asr_latency_ms: Math.round(now - began),
+    })
+    began = now
+    emitVoiceState()
+    return true
+  }
+
+  function flushInterim(rec) {
+    endpointTimer = null
+    if (rec !== input || voice || flushing) return
+    const text = pendingInterim.trim()
+    pendingInterim = ''
+    if (!text) {
+      hearing = false
+      emitVoiceState()
+      return
+    }
+    commitSpeech(text, rec.lang)
+    flushing = true
+    try {
+      rec.stop()
+    } catch {
+      flushing = false
+    }
   }
 
   function startLiveRecognition() {
@@ -102,10 +156,12 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     rec.lang = language()
     rec.continuous = true
     rec.interimResults = true
+    flushing = false
+    pendingInterim = ''
     began = performance.now()
 
     rec.onresult = (e) => {
-      if (rec !== input) return
+      if (rec !== input || flushing) return
       errorStreak = 0
       const now = performance.now()
       let interimText = ''
@@ -120,52 +176,48 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
 
       if (voice) {
         if (bargeEnabled) {
-          const combined = (finals.join(' ') + ' ' + interimText).trim()
-          if (combined && BARGE_RE.test(combined)) {
+          const finalJoined = finals.join(' ').trim()
+          const combined = (finalJoined || interimText).trim()
+          const shouldBarge =
+            (combined && BARGE_RE.test(combined)) || (finalJoined && finalJoined.length >= 2)
+          if (shouldBarge) {
             stopSpeechOnly()
             send('audio.barge_in', { text: combined, reason: 'voice_barge_in' })
             notice(combined, 1800)
-            extendWindow()
+            if (finalJoined && !PURE_STOP_RE.test(finalJoined)) {
+              const stripped = finalJoined.replace(BARGE_RE, '').replace(/^[\s,，、!！。]+/, '').trim()
+              commitSpeech(stripped || finalJoined, rec.lang)
+            }
           }
         }
         return
       }
 
-      if (interimText) {
-        const wakeHit = WAKE_RE.test(interimText)
-        if (isActiveWindow(now) || wakeHit) {
-          notice('… ' + interimText, 1800)
-          if (now - lastInterimSent > 400) {
-            lastInterimSent = now
-            send('audio.interim', { text: interimText, language: rec.lang })
-          }
+      if (finals.length) {
+        if (endpointTimer) {
+          clearTimeout(endpointTimer)
+          endpointTimer = null
+        }
+        pendingInterim = ''
+        for (const text of finals) {
+          commitSpeech(text, rec.lang)
         }
       }
 
-      for (const text of finals) {
-        if (!text) continue
-        if (!isActiveWindow(now)) {
-          const match = WAKE_RE.exec(text)
-          if (!match) continue
-          extendWindow()
-          const payloadText = text.slice(match.index).trim()
-          notice(payloadText)
-          send('user.speech', {
-            text: payloadText,
-            language: rec.lang,
-            asr_latency_ms: Math.round(performance.now() - began),
-          })
-          began = performance.now()
-        } else {
-          if (wakeEnabled) extendWindow()
-          notice(text)
-          send('user.speech', {
-            text,
-            language: rec.lang,
-            asr_latency_ms: Math.round(performance.now() - began),
-          })
-          began = performance.now()
+      if (interimText) {
+        if (!hearing) {
+          hearing = true
+          began = now
+          emitVoiceState()
         }
+        pendingInterim = interimText
+        notice('… ' + interimText, 1800)
+        if (now - lastInterimSent > 350) {
+          lastInterimSent = now
+          send('audio.interim', { text: interimText, language: rec.lang })
+        }
+        if (endpointTimer) clearTimeout(endpointTimer)
+        endpointTimer = setTimeout(() => flushInterim(rec), 720)
       }
     }
 
@@ -174,7 +226,9 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
       if (e.error === 'aborted' || e.error === 'no-speech') return
       errorStreak++
       notice(mapError(e.error), 3600)
+      clearTimers()
       input = null
+      hearing = false
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || errorStreak >= 4) {
         setLive(false)
       } else {
@@ -183,9 +237,15 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     }
 
     rec.onend = () => {
-      if (rec === input) input = null
+      if (rec === input) {
+        clearTimers()
+        input = null
+        hearing = false
+        flushing = false
+        pendingInterim = ''
+      }
       if (live && (!voice || bargeEnabled)) {
-        scheduleLiveRestart(260)
+        scheduleLiveRestart(140)
       }
       emitVoiceState()
     }
@@ -215,20 +275,12 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     if (notifyBackend) {
       send('config.update', {
         live_voice_enabled: live,
-        wake_word_enabled: wakeEnabled,
         barge_in_enabled: bargeEnabled,
       })
     }
     if (live) {
-      activeUntil = wakeEnabled ? 0 : Infinity
-      if (!windowTicker) windowTicker = setInterval(emitVoiceState, 1000)
       if (!voice || bargeEnabled) startLiveRecognition()
     } else {
-      if (windowTicker) {
-        clearInterval(windowTicker)
-        windowTicker = null
-      }
-      activeUntil = 0
       stopInput()
     }
     emitVoiceState()
@@ -255,15 +307,17 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
         else interim += t
       }
       if (interim && !finalText) {
+        hearing = true
         notice('… ' + interim, 1600)
         const now = performance.now()
-        if (now - lastInterimSent > 400) {
+        if (now - lastInterimSent > 350) {
           lastInterimSent = now
           send('audio.interim', { text: interim, language: rec.lang })
         }
         return
       }
       if (!finalText) return
+      hearing = false
       notice(finalText)
       send('user.speech', {
         text: finalText,
@@ -274,12 +328,14 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     rec.onerror = (e) => {
       if (rec !== input) return
       input = null
+      hearing = false
       button.classList.remove('listening')
       if (e.error !== 'aborted') notice(mapError(e.error))
     }
     rec.onend = () => {
       if (rec === input) {
         input = null
+        hearing = false
         button.classList.remove('listening')
       }
     }
@@ -321,14 +377,6 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
   if (liveBtn) {
     liveBtn.onclick = () => setLive(!live)
   }
-  if (wakeBox) {
-    wakeBox.onchange = () => {
-      wakeEnabled = wakeBox.checked
-      activeUntil = wakeEnabled ? 0 : Infinity
-      send('config.update', { wake_word_enabled: wakeEnabled })
-      emitVoiceState()
-    }
-  }
   if (bargeBox) {
     bargeBox.onchange = () => {
       bargeEnabled = bargeBox.checked
@@ -348,15 +396,13 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
   }
 
   function stop() {
-    if (!live) stopInput()
-    else if (!bargeEnabled) stopInput()
+    if (!live || !bargeEnabled) stopInput()
     stopSpeechOnly()
-    if (live) scheduleLiveRestart(350)
+    if (live) scheduleLiveRestart(260)
   }
 
   function say(action, done) {
-    if (live && !bargeEnabled) stopInput()
-    else if (!live) stopInput()
+    if (!live || !bargeEnabled) stopInput()
     stopSpeechOnly()
     button.disabled = true
     notice(action.text, Math.max(3400, action.text.length * 225))
@@ -367,10 +413,7 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     function finish(reason = '') {
       if (voice !== token) return
       stopSpeechOnly()
-      if (live) {
-        if (wakeEnabled && isActiveWindow()) extendWindow()
-        scheduleLiveRestart(350)
-      }
+      if (live) scheduleLiveRestart(260)
       // A browser without system voices can still present the full reply.
       if (reason === 'tts_unavailable') done('completed', 'caption_only')
       else done(reason ? 'failed' : 'completed', reason)
@@ -381,6 +424,9 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     }
     const utter = new SpeechSynthesisUtterance(action.text)
     utter.lang = action.language
+    const chosen = pickVoice(action.language)
+    if (chosen) utter.voice = chosen
+    utter.rate = 1.05
     utter.onend = () => finish()
     utter.onerror = () => finish('tts_unavailable')
     token.timer = setInterval(() => {
@@ -403,7 +449,7 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     onLanguageChange() {
       if (live && input) {
         stopInput()
-        scheduleLiveRestart(150)
+        scheduleLiveRestart(140)
       }
     },
     disconnect() {
@@ -411,6 +457,9 @@ export function speech(send, notice, tr, language, onVoiceState = () => {}) {
     },
     get speaking() {
       return !!voice
+    },
+    get hearing() {
+      return hearing
     },
   }
 }

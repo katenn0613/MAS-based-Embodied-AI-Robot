@@ -136,7 +136,8 @@ function execute({ action_id, task_id, action: a, expires_at_ms }) {
 }
 function render(t) {
   for (const item of active.values()) item.tick?.(t)
-  animate(robot, t, gesture, expression || gesture?.emotion || 'neutral', voice.speaking, cam.lookTarget)
+  const mood = expression || gesture?.emotion || (voice.hearing ? 'curious' : 'neutral')
+  animate(robot, t, gesture, mood, voice.speaking, cam.lookTarget)
   const p = motion?.pose || { x_m: 0, y_m: 0, heading_deg: 0 }
   pose(p)
   robot.render(p)
